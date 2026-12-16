@@ -5511,7 +5511,7 @@ wheels = [
 
 [[package]]
 name = "scprint2"
-version = "1.0.3"
+version = "1.0.4"
 source = { editable = "." }
 dependencies = [
     { name = "array-api-compat" },
@@ -5546,6 +5546,7 @@ dependencies = [
     { name = "owlready2" },
     { name = "pandas" },
     { name = "patsy" },
+    { name = "pyarrow" },
     { name = "pynndescent" },
     { name = "pytorch-lightning" },
     { name = "rich" },
@@ -5639,11 +5640,12 @@ requires-dist = [
     { name = "mkdocstrings", marker = "extra == 'dev'", specifier = ">=0.22.0" },
     { name = "mkdocstrings-python", marker = "extra == 'dev'", specifier = ">=0.10.0" },
     { name = "numba", specifier = ">=0.56.0" },
-    { name = "numpy", specifier = ">=1.24.0" },
+    { name = "numpy", specifier = ">=1.24.0,<2" },
     { name = "owlready2", specifier = ">=0.36" },
     { name = "pandas", specifier = ">=2.0.0" },
     { name = "papermill", marker = "extra == 'dev'", specifier = ">=2.5.0" },
     { name = "patsy", specifier = ">=0.5.6" },
+    { name = "pyarrow", specifier = "<26" },
     { name = "pynndescent", specifier = ">=0.5.11" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.4.3" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.1.0" },
@@ -5666,11 +5668,11 @@ requires-dist = [
     { name = "tensorly", specifier = ">=0.6.0" },
     { name = "torch", specifier = "==2.8.0" },
     { name = "torch-geometric", specifier = ">=2.6.0" },
-    { name = "torchaudio", specifier = ">=0.12.0" },
+    { name = "torchaudio", specifier = "==2.8.0" },
     { name = "torchdata", specifier = ">=0.7.1" },
     { name = "torchmetrics", specifier = ">=1.6.0" },
     { name = "torchtext", specifier = ">=0.13.0" },
-    { name = "torchvision", specifier = ">=0.23.0" },
+    { name = "torchvision", specifier = "==0.23.0" },
     { name = "typeshed-client", specifier = ">=2.0.0" },
     { name = "urllib3", specifier = ">=1.26.0,<1.27.0" },
     { name = "wandb", specifier = ">=0.12.0" },

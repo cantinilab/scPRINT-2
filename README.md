@@ -2,7 +2,7 @@
 
 [![codecov](https://codecov.io/github/cantinilab/scPRINT-2/graph/badge.svg?token=UQEA9DN2MX)](https://codecov.io/github/cantinilab/scPRINT-2)
 [![CI](https://github.com/cantinilab/scPRINT-2/actions/workflows/main.yml/badge.svg)](https://github.com/cantinilab/scPRINT-2/actions/workflows/main.yml)
-[![PyPI version](https://badge.fury.io/py/scprint-2.svg)](https://badge.fury.io/py/scprint2)
+[![PyPI version](https://badge.fury.io/py/scprint2.svg)](https://pypi.org/project/scprint2/)
 [![Downloads](https://pepy.tech/badge/scprint2)](https://pepy.tech/project/scprint2)
 [![Downloads](https://pepy.tech/badge/scprint2/month)](https://pepy.tech/project/scprint2)
 [![Downloads](https://pepy.tech/badge/scprint2/week)](https://pepy.tech/project/scprint2)
@@ -113,25 +113,32 @@ contains larger size models: [scPRINT-1](https://github.com/cantinilab/scPRINT)
 
 ### To know about: lamin.ai
 
-To use **scPRINT-2**, you will need to use [lamin.ai](https://lamin.ai/). This
-is required to load biological information like genes, cell types, organisms..
-(but also to manage the pre-training datasets if this is something you want to
-set up)
+Workflows that query genes, cell types or organisms through [LaminDB](https://lamin.ai/)
+need a configured instance. Direct inference with a checkpoint and an already
+aligned gene vocabulary can run without creating an instance.
 
 ### install
 
-[Here, is how to install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The PyPI distribution and Python module are both called `scprint2`.
+Use Python 3.12 for a new environment. The package supports Python 3.10–3.12.
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), run the
+following commands from outside the source checkout.
 
 ```bash
-uv venv <env-name> --python 3.11
-source <env-name>/bin/activate
-#one of
+uv venv --python 3.12
+source .venv/bin/activate
 uv pip install scprint2
-# OR uv pip install scprint2[dev] # for the dev dependencies (building etc..)
-# OR uv pip install scprint2[flash] # to use multiple flash attention functionalities written only in triton
-# : only if you have a compatible gpu (e.g. not available for apple GPUs for now, see https://github.com/triton-lang/triton?tab=readme-ov-file#compatibility), it is not useful if you just run inference using the main scPRINT, scPRINT-2 models
-#OR pip install scprint2[dev,flash]
+uv pip check
+python -c "from scprint2 import scPRINT2, __version__; print(__version__)"
+```
 
+In an existing Python environment with pip, use `python -m pip install scprint2`.
+For development, install `scprint2[dev]`. The optional `scprint2[flash]` extra
+requires a compatible GPU and is unnecessary for standard CPU inference.
+
+For workflows that use the LaminDB registry, continue with the following setup.
+
+```bash
 lamin init --storage ./testdb --name testdb --modules bionty
 scprint2 easy_setup
 ```
