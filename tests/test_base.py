@@ -21,7 +21,7 @@ from scprint2.tasks import Denoiser, Embedder, GNInfer
 from scprint2.trainer import TrainingMode
 
 
-def test_base():
+def test_base(ontology_db):
     assert NAME == "scprint2"
     populate_my_ontology(
         organisms_clade=["vertebrates"],

@@ -9,7 +9,6 @@ import scanpy as sc
 import scipy.sparse
 import seaborn as sns
 import torch
-import umap
 from anndata import AnnData
 from anndata.utils import make_index_unique
 from bengrn import BenGRN, get_perturb_gt, get_sroy_gt
@@ -19,7 +18,7 @@ from bengrn.base import train_classifier
 from grnndata import GRNAnnData, from_anndata
 from grnndata import utils as grnutils
 from matplotlib import pyplot as plt
-from scdataloader import Collator, Preprocessor
+from scdataloader import Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import load_genes
 from simpler_flash import FlashTransformer
@@ -28,6 +27,7 @@ from tqdm import tqdm
 
 from scprint2.utils.sinkhorn import SinkhornDistance
 
+from ._model_genes import inference_collator
 from .tmfg import tmfg
 
 FILEDIR = os.path.dirname(os.path.realpath(__file__))
@@ -101,11 +101,11 @@ class GNInfer:
             "some",
             "most expr",
         ], "how must be one of 'most var within', 'most var across', 'random expr', 'some', 'most expr'"
+        self.genelist = genelist if genelist is not None else []
         self.num_genes = num_genes if self.how != "some" else len(self.genelist)
         self.preprocess = preprocess
         self.cell_type_col = cell_type_col
         self.filtration = filtration
-        self.genelist = genelist if genelist is not None else []
         self.k = k
         self.symmetrize = symmetrize
         self.known_grn = known_grn
@@ -201,18 +201,16 @@ class GNInfer:
             self.curr_genes = self.genelist
         elif self.how == "most expr":
             self.curr_genes = adata.var.index[
-                adata.X.sum(0).A1.argsort()[::-1]
+                np.asarray(adata.X.sum(0)).ravel().argsort()[::-1]
             ].tolist()[: self.num_genes]
         else:
             raise ValueError("something wrong with your inputs")
         if self.drop_unexpressed:
-            expr = subadata.var[(subadata.X.sum(0) > 0).tolist()[0]].index.tolist()
+            expr = subadata.var[np.asarray(subadata.X.sum(0)).ravel() > 0].index.tolist()
             self.curr_genes = [i for i in self.curr_genes if i in expr]
         # Order cells by total count
-        cell_sums = subadata.X.sum(axis=1)
-        order = np.argsort(
-            -cell_sums.A1 if scipy.sparse.issparse(subadata.X) else -cell_sums
-        )
+        cell_sums = np.asarray(subadata.X.sum(axis=1)).ravel()
+        order = np.argsort(-cell_sums)
         subadata = subadata[order].copy()
         subadata = subadata[: self.max_cells] if self.max_cells else subadata
         if len(subadata) == 0:
@@ -222,13 +220,12 @@ class GNInfer:
             obs_to_output=["organism_ontology_term_id"],
             get_knn_cells=model.expr_emb_style == "metacell" and self.use_knn,
         )
-        col = Collator(
-            organisms=model.organisms,
-            valid_genes=model.genes,
+        col = inference_collator(
+            model,
+            subadata,
             max_len=self.num_genes if self.how == "random expr" else 0,
             how="some" if self.how != "random expr" else "random expr",
             genelist=self.curr_genes if self.how != "random expr" else [],
-            n_bins=model.n_input_bins if model.expr_emb_style == "binned" else 0,
         )
         dataloader = DataLoader(
             adataset,
@@ -248,7 +245,7 @@ class GNInfer:
         model.attn.data = None
         # reparametrize the attn process
 
-        if model.transformer.attn_type == "hyper":
+        if model.attention == "hyper":
             self.curr_genes = [i for i in model.genes if i in self.curr_genes]
             num = (1 if model.use_metacell_token else 0) + (
                 (len(model.classes) + 1) if not model.cell_transformer else 0
@@ -284,7 +281,7 @@ class GNInfer:
             if isinstance(model.transformer, FlashTransformer)
             else model.dtype
         )
-        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype):
+        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"):
             for batch in tqdm(dataloader):
                 gene_pos, expression, depth = (
                     batch["genes"].to(device),

@@ -1,5 +1,6 @@
 import os
 from functools import partial
+
 # from galore_torch import GaLoreAdamW
 from typing import Dict, Optional
 
@@ -1025,9 +1026,11 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
         """
         if expression is not None or neighbors is not None:
             if self.normalization in ["sum", "both"]:
-                expression = expression / expression.sum(1).unsqueeze(1)
+                depth = expression.sum(1, keepdim=True)
+                expression = expression / depth.masked_fill(depth == 0, 1)
                 if neighbors is not None:
-                    neighbors = neighbors / neighbors.sum(2).unsqueeze(1)
+                    depth = neighbors.sum(2, keepdim=True)
+                    neighbors = neighbors / depth.masked_fill(depth == 0, 1)
             elif self.normalization == "raw":
                 pass
             elif self.normalization in ["log", "both"]:
@@ -1404,6 +1407,8 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
             )
         # if not provided we will mult by the current expression sum
         depth_mult = expression.sum(1) if depth_mult is None else depth_mult
+        if req_depth is None:
+            req_depth = depth_mult
         req_depth = torch.log2(1 + req_depth)
         res = self._expr_decoder(
             transformer_output[:, (1 if self.use_metacell_token else 0) :, :],
@@ -1741,7 +1746,7 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
                     expression = expression[:, keep]
                     gene_pos = gene_pos[:, keep]
 
-        if self.transformer.attn_type == "hyper":
+        if self.attention == "hyper":
             # seq len must be a multiple of 128
             num = (1 if self.use_metacell_token else 0) + (
                 (len(self.classes) + 1) if not self.cell_transformer else 0
@@ -2316,8 +2321,8 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
                     self.log_adata(
                         gtclass=self.info, name="validation_part_" + str(self.counter)
                     )
-                if (self.current_epoch + 1) % self.test_every == 0:
-                    self.on_test_epoch_end()
+                if self.test_every and (self.current_epoch + 1) % self.test_every == 0:
+                    self.run_benchmarks()
                 # Synchronize all processes with a timeout
             if torch.distributed.is_initialized():
                 # Set a timeout that's longer than your test typically takes
@@ -2331,8 +2336,23 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
         for k, v in self.mat_labels_hierarchy.items():
             self.mat_labels_hierarchy[k] = v.to(self.device)
 
-    def on_test_epoch_end(self):
-        # Run the test only on global rank 0
+    def test_step(self, batch, batch_idx):
+        """Evaluate the configured objectives on a held-out Lightning batch."""
+        loss, _ = self._full_training(
+            batch=batch,
+            noise=self.noise,
+            do_next_tp=self.do_next_tp,
+            cce_temp=self.cce_temp,
+            do_vae_kl=False,
+            do_generate=self.do_generate,
+            run_full_forward=self.run_full_forward,
+            mask_ratio=self.mask_ratio,
+        )
+        self.log("test_loss", loss, sync_dist=True, batch_size=len(batch["x"]))
+        return loss
+
+    def run_benchmarks(self):
+        """Run periodic external benchmarks separately from the test loader."""
         name = str(self.name) + "_step" + str(self.global_step) + "_test_metrics"
         import json
 
@@ -2396,7 +2416,7 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
             batch["depth"],
             batch.get("knn_cells", None),
             batch.get("knn_cells_info", None),
-            self.predict_mode,
+            self.predict_mode == "generate",
             self.pred_embedding,
             self.get_attention_layer,
             self.predict_depth_mult,
@@ -2442,7 +2462,7 @@ class scPRINT2(L.LightningModule, PyTorchModelHubMixin):
         """
         # self.keep_all_labels_pred = True
         # self.mask_zeros = True
-        if self.transformer.attn_type == "hyper":
+        if self.attention == "hyper":
             # seq len must be a multiple of 128
             num = (1 if self.use_metacell_token else 0) + (
                 (len(self.classes) + 1) if not self.cell_transformer else 0

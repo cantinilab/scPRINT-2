@@ -10,22 +10,16 @@ import seaborn as sns
 import torch
 from anndata import AnnData, concat
 from django.db import OperationalError, ProgrammingError
-from scdataloader import Collator, Preprocessor
+from scdataloader import Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import get_descendants, random_str
-from scib_metrics.benchmark import Benchmarker
 from scipy.stats import spearmanr
 from simpler_flash import FlashTransformer
 from sklearn.metrics import f1_score
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from scprint2.tasks._model_genes import (
-    active_model_organisms,
-    model_gene_dataframe,
-    set_collator_organism_ids,
-    validate_collator_gene_offsets,
-)
+from ._model_genes import inference_collator
 
 FILE_LOC = os.path.dirname(os.path.realpath(__file__))
 
@@ -155,19 +149,14 @@ class Embedder:
             obs_to_output=["organism_ontology_term_id"],
             get_knn_cells=model.expr_emb_style == "metacell" and self.use_knn,
         )
-        active_organisms = active_model_organisms(model, adata.obs)
-        col = Collator(
-            organisms=active_organisms,
-            valid_genes=model.genes,
+        col = inference_collator(
+            model,
+            adata,
             how=self.how if self.how != "most var" else "some",
             max_len=self.max_len,
             add_zero_genes=0,
             genelist=self.genelist if self.how in ["most var", "some"] else [],
-            n_bins=model.n_input_bins if model.expr_emb_style == "binned" else 0,
-            genedf=model_gene_dataframe(model, adata.var),
         )
-        set_collator_organism_ids(col, active_organisms)
-        validate_collator_gene_offsets(col, model, active_organisms)
         dataloader = DataLoader(
             adataset,
             collate_fn=col,
@@ -190,7 +179,7 @@ class Embedder:
         )
         with (
             torch.no_grad(),
-            torch.autocast(device_type=device, dtype=dtype),
+            torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"),
         ):
             for batch in tqdm(dataloader):
                 gene_pos, expression, depth = (
@@ -513,6 +502,8 @@ def default_benchmark(
         how="random expr",
     )
     adata, metrics = embedder(model, adata)
+
+    from scib_metrics.benchmark import Benchmarker
 
     bm = Benchmarker(
         adata,

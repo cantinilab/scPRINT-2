@@ -142,6 +142,10 @@ class MyCLI(LightningCLI):
                 ),
                 required=False,
             )
+            parser.add_argument(
+                "--preprocessed", type=bool, default=False,
+                help="Use counts already aligned to the checkpoint vocabulary without querying LaminDB.",
+            )
             parser.add_argument("--use_raw", type=bool, default=False)
             parser.add_argument("--skip_validate", type=bool, default=True)
             parser.add_argument("--is_symbol", type=bool, default=False)
@@ -203,29 +207,23 @@ class MyCLI(LightningCLI):
                 adata.obs["organism_ontology_term_id"] = self.config_init[subcommand][
                     "species"
                 ]
-            preprocessor = Preprocessor(
-                do_postp=model.expr_emb_style == "metacell",
-                force_preprocess=True,
-                skip_validate=self.config_init[subcommand].get("skip_validate", True),
-                use_raw=self.config_init[subcommand].get("use_raw", False),
-                is_symbol=self.config_init[subcommand].get("is_symbol", False),
-            )
-            adata = preprocessor(adata)
-            if model.expr_emb_style == "metacell":
-                sc.pp.neighbors(adata, use_rep="X_pca")
             conf = dict(self.config_init[subcommand])
-            if model.cell_transformer is None:
-                if conf.get("ft_mode", "xpressor"):
-                    print(
-                        "model doesn't have xpressor, setting finetuning mode to 'full' model"
-                    )
-                conf["ft_mode"] = "full"
-            missing = set(model.genes) - set(load_genes(model.organisms).index)
-            if len(missing) > 0:
-                print(
-                    "Warning: some genes missmatch exist between model and ontology: solving...",
+            if not conf.pop("preprocessed"):
+                preprocessor = Preprocessor(
+                    do_postp=model.expr_emb_style == "metacell",
+                    force_preprocess=True,
+                    skip_validate=conf["skip_validate"],
+                    use_raw=conf["use_raw"],
+                    is_symbol=conf["is_symbol"],
                 )
-                model._rm_genes(missing)
+                adata = preprocessor(adata)
+                if model.expr_emb_style == "metacell":
+                    sc.pp.neighbors(adata, use_rep="X_pca")
+                missing = set(model.genes) - set(load_genes(model.organisms).index)
+                if missing:
+                    model._rm_genes(missing)
+            if subcommand == "finetune" and model.cell_transformer is None:
+                conf["ft_mode"] = "full"
             if not torch.cuda.is_available():
                 model = model.to(torch.float32)
 
@@ -317,7 +315,16 @@ class MyCLI(LightningCLI):
                     "saving the model under the path: ",
                     name,
                 )
-                model.save_checkpoint(name)
+                import lightning
+
+                torch.save(
+                    {
+                        "state_dict": model.state_dict(),
+                        "hyper_parameters": dict(model.hparams),
+                        "pytorch-lightning_version": lightning.__version__,
+                    },
+                    name,
+                )
             elif subcommand == "gene_emb":
                 ge = GeneEmbeddingExtractor(**conf)
                 ada = ge(
@@ -360,12 +367,6 @@ class MyCLI(LightningCLI):
             if "set_float32_matmul_precision" in k:
                 if v:
                     torch.set_float32_matmul_precision("medium")
-        import os
-
-        simpler_f_hash = os.system("cd ../simpler_flash && git rev-parse HEAD")
-        scdata_v = os.system("cd ../scdataloader && git rev-parse HEAD")
-        print("scdata_v:", scdata_v)
-        print("simpler_f_hash:", simpler_f_hash)
         if "fit" in self.config and self.config["fit"]["trainer"]["strategy"] in [
             "ddp",
             "ddp_find_unused_parameters_true",

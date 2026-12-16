@@ -12,7 +12,6 @@ from anndata import AnnData, concat
 from scdataloader import Collator, Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import get_descendants, random_str
-from scib_metrics.benchmark import Benchmarker
 from scipy.stats import spearmanr
 from simpler_flash import FlashTransformer
 from sklearn.metrics import f1_score
@@ -43,25 +42,12 @@ class Generate:
         self.embedding_to_use = embedding_to_use
         self.genelist = genelist if genelist is not None else []
 
-    def __call__(self, model: torch.nn.Module, adata: AnnData) -> tuple[AnnData, List[str], np.ndarray, dict]:
+    def __call__(self, model: torch.nn.Module, adata: AnnData) -> AnnData:
+        """Generate counts from cell embeddings in the order expected by the decoder.
+
+        Pass the per-token embeddings produced by Embedder with pred_embedding=["all"].
+        The returned AnnData has one column per requested gene and retains cell IDs.
         """
-        __call__ function to call the embedding
-
-        Args:
-            model (torch.nn.Module): The scPRINT model to be used for embedding and annotation.
-            adata (AnnData): The annotated data matrix of shape n_obs x n_vars. Rows correspond to cells and columns to genes.
-
-        Raises:
-            ValueError: If the model does not have a logger attribute.
-            ValueError: If the model does not have a global_step attribute.
-
-        Returns:
-            AnnData: The annotated data matrix with embedded cell representations.
-            List[str]: List of gene names used in the embedding.
-            np.ndarray: The predicted expression values if sample"none".
-            dict: Additional metrics and information from the embedding process.
-        """
-        # one of "all" "sample" "none"
         model.predict_mode = "none"
         model.eval()
         model.on_predict_epoch_start()
@@ -72,32 +58,46 @@ class Generate:
             else model.dtype
         )
         if self.embedding_to_use == ["all"]:
-            use = [
-                i
-                for i in adata.obsm.keys()
-                if i.startswith("scprint_emb_") and i != "scprint_emb_other"
-            ]
+            # _generate expects the other token first, then one per class.
+            use = ["scprint_emb_" + key for key in ["other", *model.classes]]
         else:
             use = self.embedding_to_use
         res = []
         with (
             torch.no_grad(),
-            torch.autocast(device_type=device, dtype=dtype),
+            torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"),
         ):
             gene_pos = torch.tensor(
                 [model.genes.index(g) for g in self.genelist],
             ).to(device=device)
             gene_pos = gene_pos.unsqueeze(0).repeat_interleave(self.batch_size, 0)
-            req_depth = torch.tensor(adata.X.sum(1)).squeeze(-1).to(device=device)
+            req_depth = torch.as_tensor(
+                np.asarray(adata.X.sum(1)).reshape(-1), device=device, dtype=model.dtype
+            )
 
-            for batch in tqdm(range(adata.shape[0] // self.batch_size + 1)):
+            for start in tqdm(range(0, adata.n_obs, self.batch_size)):
                 embeddings = []
-                start = batch * self.batch_size
-                end = min((batch + 1) * self.batch_size, adata.shape[0])
+                end = min(start + self.batch_size, adata.n_obs)
                 for emb in use:
-                    embeddings.append(
-                        torch.tensor(adata.obsm[emb][start:end]).unsqueeze(1)
+                    token = torch.as_tensor(
+                        adata.obsm[emb][start:end], device=device, dtype=model.dtype
                     )
+                    # Embedder stores the default VAE encoder state, class
+                    # means, and the inputs to finite scalar quantization.
+                    if model.compressor is not None and self.embedding_to_use == [
+                        "all"
+                    ]:
+                        key = emb.removeprefix("scprint_emb_")
+                        key = "default" if key == "other" else key
+                        if key in model.compressor:
+                            codec = model.compressor[key]
+                            if hasattr(codec, "fc_mu"):
+                                if key == "default":
+                                    token = codec.fc_mu(token)
+                                token = codec.decoder(token)
+                            elif key != "default":
+                                token = codec.project_out(codec.quantize(token))
+                    embeddings.append(token.unsqueeze(1))
                 embeddings = torch.concat(embeddings, dim=1).to(device=device)
 
                 output = model._generate(
@@ -127,7 +127,7 @@ class Generate:
                 index=pd.Index(self.genelist),
             ),
             layers=None
-            if res.shape[1] == 1
+            if res.shape[0] == 1
             else {
                 "disp": res[1, :, :].numpy(),
                 "zero_logits": res[2, :, :].numpy(),

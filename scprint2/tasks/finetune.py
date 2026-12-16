@@ -13,7 +13,6 @@ from anndata import AnnData, concat
 from scdataloader import Collator, Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import get_descendants, random_str
-from scib_metrics.benchmark import Benchmarker
 from scipy.stats import spearmanr
 from simpler_flash import FlashTransformer
 from sklearn.metrics import f1_score
@@ -76,7 +75,7 @@ class FinetuneBatchClass:
         self.num_workers = num_workers
         self.batch_key = batch_key
         self.learn_batches_on = learn_batches_on
-        self.predict_keys = predict_keys
+        self.predict_keys = list(predict_keys)
         self.max_len = max_len
         self.lr = lr
         self.num_epochs = num_epochs
@@ -162,8 +161,10 @@ class FinetuneBatchClass:
                 train_data.obs[i] = train_data.obs[i].apply(
                     lambda x: x if x in mencoders[i] else "unknown"
                 )
-        if "organism_ontology_term_id" not in self.predict_keys:
-            self.predict_keys.append("organism_ontology_term_id")
+        organism = "organism_ontology_term_id"
+        if organism in model.classes and organism not in self.predict_keys:
+            self.predict_keys.append(organism)
+        obs_keys = list(dict.fromkeys([*self.predict_keys, organism, self.batch_key]))
         # create datasets
         self.batch_encoder = {
             i: n
@@ -174,7 +175,7 @@ class FinetuneBatchClass:
         mencoders[self.batch_key] = self.batch_encoder
         train_dataset = SimpleAnnDataset(
             train_data,
-            obs_to_output=self.predict_keys + [self.batch_key],
+            obs_to_output=obs_keys,
             get_knn_cells=model.expr_emb_style == "metacell" and self.use_knn,
             encoder=mencoders,
         )
@@ -197,7 +198,7 @@ class FinetuneBatchClass:
             mencoders[self.batch_key] = self.batch_encoder
             val_dataset = SimpleAnnDataset(
                 val_data,
-                obs_to_output=self.predict_keys + [self.batch_key],
+                obs_to_output=obs_keys,
                 get_knn_cells=model.expr_emb_style == "metacell" and self.use_knn,
                 encoder=mencoders,
             )
@@ -210,19 +211,19 @@ class FinetuneBatchClass:
             class_names=self.predict_keys + [self.batch_key],
             how="random expr",  # or "all expr" for full expression
             max_len=self.max_len,
-            org_to_id=mencoders.get("organism_ontology_term_id", {}),
+            org_to_id=mencoders.get(organism),
             genedf=model_gene_dataframe(model, train_data.var),
         )
         set_collator_organism_ids(
             collator,
             active_organisms,
-            mencoders.get("organism_ontology_term_id", {}),
+            mencoders.get(organism),
         )
         validate_collator_gene_offsets(
             collator,
             model,
             active_organisms,
-            mencoders.get("organism_ontology_term_id", {}),
+            mencoders.get(organism),
         )
 
         # Create data loaders
@@ -282,7 +283,7 @@ class FinetuneBatchClass:
         )
 
         # Setup automatic mixed precision
-        scaler = torch.cuda.amp.GradScaler() if torch.cuda.is_available() else None
+        scaler = torch.amp.GradScaler("cuda", enabled=model.device.type == "cuda")
 
         for k, i in model.mat_labels_hierarchy.items():
             model.mat_labels_hierarchy[k] = i.to(model.device)
@@ -397,8 +398,7 @@ class FinetuneBatchClass:
         depth = batch["depth"].to(model.device)
         class_elem = batch["class"].long().to(model.device)
         total_loss = 0
-        # Forward pass with automatic mixed precisio^n
-        with torch.cuda.amp.autocast():
+        with torch.autocast("cuda", enabled=model.device.type == "cuda"):
             # Forward pass
             output = model.forward(
                 gene_pos,
@@ -462,7 +462,7 @@ class FinetuneBatchClass:
                     pred=cls_output,
                     cl=class_elem[:, self.predict_keys.index(clas)],
                     labels_hierarchy=(
-                        model.mat_labels_hierarchy.get(clas).to("cuda")
+                        model.mat_labels_hierarchy[clas].to(model.device)
                         if clas in model.mat_labels_hierarchy
                         else None
                     ),

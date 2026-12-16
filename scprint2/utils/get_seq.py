@@ -7,13 +7,6 @@ import numpy as np
 import pandas as pd
 from Bio import SeqIO
 
-# Constants
-from gget.constants import ENSEMBL_REST_API, UNIPROT_REST_API
-from gget.gget_info import info
-
-# Custom functions
-from gget.utils import get_uniprot_seqs, rest_query
-
 # Add and format time stamp in logging messages
 logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
@@ -234,6 +227,10 @@ def seq(
     Raises:
         ValueError: If an invalid Ensembl ID is provided.
     """
+    from gget.constants import ENSEMBL_REST_API, UNIPROT_REST_API
+    from gget.gget_info import info
+    from gget.utils import get_uniprot_seqs, rest_query
+
     # Handle deprecated arguments
     if seqtype:
         logging.error(

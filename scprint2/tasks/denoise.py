@@ -7,7 +7,7 @@ import scanpy as sc
 import sklearn.metrics
 import torch
 from anndata import AnnData, concat
-from scdataloader import Collator, Preprocessor
+from scdataloader import Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import get_descendants, random_str
 from scipy.optimize import curve_fit
@@ -18,6 +18,8 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from scprint2.model import utils
+
+from ._model_genes import inference_collator
 
 FILE_DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -119,18 +121,17 @@ class Denoiser:
                 adata, flavor="seurat_v3", n_top_genes=self.max_len, span=0.99
             )
             self.genelist = adata.var.index[adata.var.highly_variable]
-        else:
+        elif self.how != "some" or self.genelist is None or len(self.genelist) == 0:
             self.genelist = adata.var.index
         self.genelist = [i for i in model.genes if i in self.genelist]
         print(f"working on {len(self.genelist)} accepted genes")
 
-        col = Collator(
-            organisms=model.organisms,
-            valid_genes=model.genes,
+        col = inference_collator(
+            model,
+            adata,
             max_len=self.max_len,
             how="some" if self.how == "most var" else self.how,
             genelist=self.genelist if self.how != "random expr" else [],
-            n_bins=model.n_input_bins if model.expr_emb_style == "binned" else 0,
         )
         dataloader = DataLoader(
             adataset,
@@ -156,7 +157,7 @@ class Denoiser:
         torch.cuda.empty_cache()
         save_expr = model.save_expr
         model.save_expr = True
-        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype):
+        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"):
             for batch in tqdm(dataloader):
                 gene_pos, expression, depth = (
                     batch["genes"].to(device),
@@ -188,11 +189,7 @@ class Denoiser:
                     gene_pos,
                     expression,
                     depth,
-                    knn_cells=(
-                        batch["knn_cells"].to(device)
-                        if model.expr_emb_style == "metacell" and self.use_knn
-                        else None
-                    ),
+                    knn_cells=knn_cells,
                     knn_cells_info=(
                         batch["knn_cells_info"].to(device)
                         if model.expr_emb_style == "metacell" and self.use_knn
@@ -231,8 +228,11 @@ class Denoiser:
             pred_adata.append(sc.read_h5ad(file))
             os.remove(file)
         pred_adata = concat(pred_adata)
+        pred_adata.obs_names = (
+            adata.obs_names if random_indices is None else adata.obs_names[random_indices]
+        )
 
-        if model.transformer.attn_type == "hyper":
+        if model.attention == "hyper":
             # seq len must be a multiple of 128
             num = (1 if model.use_metacell_token else 0) + (
                 (len(model.classes) + 1) if not model.cell_transformer else 0

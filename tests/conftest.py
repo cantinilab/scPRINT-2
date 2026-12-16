@@ -1,27 +1,31 @@
-import shutil
-import sys
+"""Isolate test outputs and never touch the user's LaminDB configuration."""
 
-import bionty as bt
-import lamindb as ln
+import os
+import tempfile
+
 import pytest
 
-
-def pytest_sessionstart():
-    ln.setup.init(storage="./test-scprintdb", name="test-scprint", modules="bionty")
-
-
-def pytest_sessionfinish(session):
-    shutil.rmtree("./test-scprintdb")
-    ln.setup.delete("test-scprint", force=True)
+_settings = tempfile.TemporaryDirectory()
+os.environ["LAMIN_SETTINGS_DIR"] = _settings.name
 
 
-# each test runs on cwd to its temp dir
 @pytest.fixture(autouse=True)
-def go_to_tmpdir(request):
-    # Get the fixture dynamically by its name.
-    tmpdir = request.getfixturevalue("tmpdir")
-    # ensure local test created packages can be imported
-    sys.path.insert(0, str(tmpdir))
-    # Chdir only for the duration of the test.
-    with tmpdir.as_cwd():
+def go_to_tmpdir(tmp_path, monkeypatch):
+    """Keep inference outputs and trainer logs inside the test directory."""
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def ontology_db(tmp_path):
+    """Provision a temporary registry for the opt-in network integration test."""
+    if os.environ.get("SCPRINT_RUN_INTEGRATION") != "1":
+        pytest.skip("set SCPRINT_RUN_INTEGRATION=1 to download ontologies and weights")
+
+    import lamindb as ln
+
+    name = "test-scprint"
+    ln.setup.init(storage=str(tmp_path / "storage"), name=name, modules="bionty")
+    try:
         yield
+    finally:
+        ln.setup.delete(name, force=True)

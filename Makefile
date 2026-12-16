@@ -19,7 +19,7 @@ show:             ## Show the current environment.
 
 .PHONY: install
 install:          ## Install the project in dev mode.
-	$(ENV_PREFIX)uv sync --all-extras --dev
+	$(ENV_PREFIX)uv sync --extra dev
 
 .PHONY: fmt
 fmt:              ## Format code using black & isort.
@@ -33,7 +33,7 @@ lint:             ## Run pep8, black, mypy linters.
 .PHONY: test
 test: lint        ## Run tests and generate coverage report.
 	set -e
-	$(ENV_PREFIX)uv run --no-sync pytest -v -x --cov-config .coveragerc --cov=scprint2 -l --tb=short --maxfail=1 tests/
+	$(ENV_PREFIX)uv run --no-sync python -m pytest -v -x --cov=scprint2 -l --tb=short --maxfail=1 tests/
 	$(ENV_PREFIX)uv run --no-sync coverage xml
 	$(ENV_PREFIX)uv run --no-sync coverage html
 

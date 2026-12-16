@@ -60,7 +60,7 @@ def make_adata(
     print("logging the anndata")
     colname = ["pred_" + i for i in classes]
     if pred is not None:
-        obs = np.array(pred.to(device="cpu", dtype=torch.int32))
+        obs = pred.to(device="cpu", dtype=torch.int32).numpy()
         # label decoders is not cls_decoders. one is a dict to map class codes (ints)
         # to class names the other is the module the predict the class
         if label_decoders is not None:
@@ -72,7 +72,7 @@ def make_adata(
             ).T
         if gtclass is not None:
             colname += classes
-            nobs = np.array(gtclass.to(device="cpu", dtype=torch.int32))
+            nobs = gtclass.to(device="cpu", dtype=torch.int32).numpy()
             if label_decoders is not None:
                 nobs = np.array(
                     [
@@ -93,13 +93,12 @@ def make_adata(
         pos = pos - minval
         mu_array = np.zeros((n_cells, size), dtype=np.float32)
         pos = pos.cpu().numpy()
-        # Create empty array with same shape as expr_pred[0]
-        # Fill array with values from expr_pred[0]
+        # Track selected columns independently so zero means remain valid.
+        exist = np.zeros(size, dtype=bool)
+        exist[pos] = True
         for idx in range(n_cells):
-            mu_array[idx, pos[idx]] = expr_pred[0][idx].cpu().numpy() + 1
-        exist = mu_array.sum(0) != 0
+            mu_array[idx, pos[idx]] = expr_pred[0][idx].cpu().numpy()
         mu_array = mu_array[:, exist]
-        mu_array[mu_array == 1] = 0
         layers = {
             "scprint_mu": mu_array,
             #  "used_scprint": csr_matrix(pos),

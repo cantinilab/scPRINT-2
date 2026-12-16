@@ -7,7 +7,7 @@ import scanpy as sc
 import sklearn.metrics
 import torch
 from anndata import AnnData, concat
-from scdataloader import Collator, Preprocessor
+from scdataloader import Preprocessor
 from scdataloader.data import SimpleAnnDataset
 from scdataloader.utils import get_descendants, random_str
 from scipy.stats import spearmanr
@@ -18,6 +18,8 @@ from tqdm import tqdm
 
 from scprint2.model import utils
 from scprint2.tasks.denoise import plot_cell_depth_wise_corr_improvement
+
+from ._model_genes import inference_collator
 
 FILE_DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -108,15 +110,13 @@ class Imputer:
         print(
             f"{100 * len(genes_to_impute) / len(self.genes_to_impute)}% of genes to impute are available in the model"
         )
-        tot = genes_to_use | genes_to_impute
-        tot = sorted(tot)
-        col = Collator(
-            organisms=model.organisms,
-            valid_genes=model.genes,
+        tot = [g for g in model.genes if g in genes_to_use or g in genes_to_impute]
+        col = inference_collator(
+            model,
+            adata,
             how="some",
             genelist=list(genes_to_use)
             + (list(genes_to_impute) if self.method == "masking" else []),
-            n_bins=model.n_input_bins if model.expr_emb_style == "binned" else 0,
         )
         dataloader = DataLoader(
             adataset,
@@ -129,7 +129,7 @@ class Imputer:
         generate_on = None
         if self.method == "masking":
             mask = torch.Tensor(
-                [i in genes_to_use for i in tot],
+                [i in genes_to_impute for i in tot],
             ).to(device=model.device, dtype=torch.bool)
         elif self.method == "generative":
             generate_on = (
@@ -156,22 +156,23 @@ class Imputer:
         save_expr = model.save_expr
         model.save_expr = True
         torch.cuda.empty_cache()
-        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype):
+        with torch.no_grad(), torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"):
             for batch in tqdm(dataloader):
-                gene_pos, expression, depth = (
+                gene_pos, expression = (
                     batch["genes"].to(device),
                     batch["x"].to(device),
-                    batch["depth"].to(device),
                 )
                 if (
                     generate_on is not None
                     and generate_on.shape[0] != expression.shape[0]
                 ):
                     generate_on = generate_on[: expression.shape[0]]
+                if mask is not None:
+                    expression = expression.masked_fill(mask, 0)
                 model._predict(
                     gene_pos,
                     expression,
-                    depth,
+                    expression.sum(1),
                     knn_cells=(
                         batch["knn_cells"].to(device)
                         if model.expr_emb_style == "metacell" and self.use_knn
@@ -211,6 +212,9 @@ class Imputer:
             pred_adata.append(sc.read_h5ad(file))
             os.remove(file)
         pred_adata = concat(pred_adata)
+        pred_adata.obs_names = (
+            adata.obs_names if random_indices is None else adata.obs_names[random_indices]
+        )
 
         model.doplot = prevplot
         model.save_expr = save_expr

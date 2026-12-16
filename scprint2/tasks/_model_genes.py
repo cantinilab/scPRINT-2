@@ -130,3 +130,23 @@ def validate_collator_gene_offsets(
                 f"{organism} starts at {actual}, expected {expected[organism]}. "
                 "Keep all checkpoint organisms in model order when building genedf."
             )
+
+
+def inference_collator(model, adata, **options):
+    """Select input genes while retaining the global indices used in training."""
+    from scdataloader import Collator
+
+    organisms = active_model_organisms(model, adata.obs)
+    var = adata.var
+    if "organism" not in var and len(organisms) == 1:
+        var = var.assign(organism=organisms[0])
+    col = Collator(
+        organisms=organisms,
+        valid_genes=model.genes,
+        genedf=model_gene_dataframe(model, var),
+        n_bins=model.n_input_bins if model.expr_emb_style == "binned" else 0,
+        **options,
+    )
+    set_collator_organism_ids(col, organisms)
+    validate_collator_gene_offsets(col, model, organisms)
+    return col

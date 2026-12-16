@@ -94,10 +94,8 @@ if you would like to know more about **scPRINT-2**. Or have a look at some of my
 
 ## Use `scPRINT-2`
 
-For the moment **scPRINT-2** has been tested on MacOS and Linux (Ubuntu 20.04)
-with Python 3.10+. Its instalation takes on average 2 minutes in `uv` but much
-longer on `conda`. We highly recommend using `uv` to manage your python virtual
-environments!!
+scPRINT-2 supports Python 3.10 through 3.15. We recommend using uv to manage
+the environment.
 
 Here is a link to our --still maintained-- previous generation model which
 contains larger size models: [scPRINT-1](https://github.com/cantinilab/scPRINT)
@@ -115,26 +113,41 @@ contains larger size models: [scPRINT-1](https://github.com/cantinilab/scPRINT)
 
 Workflows that query genes, cell types or organisms through [LaminDB](https://lamin.ai/)
 need a configured instance. Direct inference with a checkpoint and an already
-aligned gene vocabulary can run without creating an instance.
+aligned gene vocabulary can run without creating an instance. For a count
+matrix containing all checkpoint genes for the organism in checkpoint order,
+pass `--preprocessed=true` to skip registry preprocessing. Include
+`organism_ontology_term_id` in `obs` and supply the neighbor graph for kNN tasks.
 
 ### install
 
 The PyPI distribution and Python module are both called `scprint2`.
-Use Python 3.12 for a new environment. The package supports Python 3.10–3.12.
+Python 3.14 is a convenient choice for prebuilt dependencies. On Python 3.15,
+h5py may need to compile from source. Install HDF5 development headers first
+(`sudo apt-get install libhdf5-dev pkg-config` on Ubuntu or `brew install hdf5 pkgconf`
+on macOS with the Xcode command line tools). On macOS, set
+`export HDF5_DIR="$(brew --prefix hdf5)"` before installing if needed.
 With [uv](https://docs.astral.sh/uv/getting-started/installation/), run the
 following commands from outside the source checkout.
 
 ```bash
-uv venv --python 3.12
+uv venv --python 3.15
 source .venv/bin/activate
-uv pip install scprint2
+uv pip install "scprint2>=1.1.0"
 uv pip check
 python -c "from scprint2 import scPRINT2, __version__; print(__version__)"
 ```
 
 In an existing Python environment with pip, use `python -m pip install scprint2`.
-For development, install `scprint2[dev]`. The optional `scprint2[flash]` extra
-requires a compatible GPU and is unnecessary for standard CPU inference.
+Use `scprint2[sequences]` for gget and ESMC, or `scprint2[esm2]` for the
+legacy esm-extract CLI in a separate environment. Use `scprint2[dev]` for
+notebooks and development. On Linux, `scprint2[flash]` adds optional GPU
+kernels. The standard PyTorch attention path works on CPU and Apple MPS.
+
+Version 1.1.0 uses scDataLoader 2.2.0 and requires simpler-flash, GRnnData and
+BenGRN 1.4.0 or later. Denoising and imputation now preserve cell IDs and
+export the model mean without the previous extra count. Regenerate cached training splits in a new
+`store_location`. Recheck comparisons involving SoftPick attention, directed
+network orientation or average precision against the earlier package versions.
 
 For workflows that use the LaminDB registry, continue with the following setup.
 
@@ -258,11 +271,7 @@ denoiser(model, adata=adata)
 
 ### scPRINT-2's basic command line
 
-Then fine-tune or analyse on your data
-
-```bash
-$ scprint2 fit/train/predict/test/denoise/embed/gninfer/impute/gene_emb/generate/finetune --config config/[medium|large|vlarge] ...
-```
+Run `scprint2 --help` to see the training, validation and inference commands.
 
 To denoise a dataset:
 
@@ -283,7 +292,10 @@ To do gene network inference on a dataset:
 $ scprint2 gninfer --adata my_human_anndata.h5ad --ckpt_path small-v2.ckpt --species "NCBITaxon:9606" --cell_type 'cell_type_name_from-cell_type-obs_col' --output_filename grn.h5ad
 ```
 
-To re-train scPRINT-2 from scratch or from a checkpoint:
+To train from a checkpoint, adapt the data and log directories in the
+configuration files. The example uses WandbLogger and distributed CUDA
+training. Install the logger with `uv pip install wandb` or replace it
+with a local logger before starting the run.
 
 ```bash
 $ scprint2 fit --config config/base_v2.yml --config config/pretrain_large.yml --ckpt_path large.ckpt
@@ -524,19 +536,20 @@ gene's location in the genome).
 
 ### dev install
 
-If you want to use the latest version of scPRINT-2 and work on the code yourself
-use `git clone` and `pip -e` instead of `pip install`.
+Run the offline suite from the checkout with a recent version of uv.
 
 ```bash
 git clone https://github.com/cantinilab/scPRINT-2
-git clone https://github.com/jkobject/scDataLoader
-git clone https://github.com/cantinilab/GRnnData
-git clone https://github.com/jkobject/benGRN
-pip install -e scprint2[dev]
-pip install -e scDataLoader[dev]
-pip install -e GRnnData[dev]
-pip install -e benGRN[dev]
+cd scPRINT-2
+uv sync --locked --extra test
+uv run --no-sync python -m pytest -ra tests
 ```
+
+The tests cover optimization, validation, held-out loss, checkpoint reload,
+inference and AnnData output. GPU checks run on the available hardware.
+Place a trusted `small-v2.ckpt` in `tests/` to include the pretrained smoke test.
+Set `SCPRINT_RUN_INTEGRATION=1` to also run the larger test that downloads
+ontologies and model weights. This test creates a temporary LaminDB instance.
 
 ### Reproducibility
 
